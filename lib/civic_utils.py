@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -67,15 +68,18 @@ CLAUDE_P_SYSTEM = ("You are a careful analyst of civic records. "
                    "Answer only from the material you are given.")
 
 
-def claude_p_command():
+def claude_p_command(system_file=None):
     """Return (argv, env) for a minimal `claude -p` billed to the subscription.
 
     No tools, MCP servers, skills, hooks, CLAUDE.md or memory; text output.
     ANTHROPIC_API_KEY is stripped so a stray key never turns batch work into
-    per-token API spend.
+    per-token API spend. `system_file` replaces the default system prompt
+    with the contents of that file.
     """
+    system = (["--system-prompt-file", str(system_file)] if system_file
+              else ["--system-prompt", CLAUDE_P_SYSTEM])
     cmd = ["claude", "-p", "--output-format", "text",
-           "--system-prompt", CLAUDE_P_SYSTEM,
+           *system,
            "--tools", "",
            "--strict-mcp-config",
            "--disable-slash-commands",
@@ -89,20 +93,28 @@ def claude_p_command():
 def claude_local_call(prompt, system=None, timeout=300):
     """Call Claude via claude -p (subscription, no API cost).
 
-    `system` travels on stdin, not as --system-prompt: load_analysis_context()
-    is about 260KB, over Linux's 128KB limit for a single argv string.
+    `system` goes in the system prompt through a temp file. Measured
+    2026-11-28 with the 261k-token analysis context: sent at the head of the
+    user message, two different questions back to back each wrote the whole
+    context to cache and read none of it ($2.61 each, notional). Through this
+    function the first call cost $2.50 and the second read 249k from cache
+    ($0.14). A file, not
+    --system-prompt, because the context is over Linux's 128KB argv limit.
     """
-    full_prompt = ""
-    if system:
-        full_prompt = f"SYSTEM CONTEXT:\n{system}\n\n---\n\n"
-    full_prompt += prompt
+    with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8") as sysf:
+        if system:
+            sysf.write(f"{CLAUDE_P_SYSTEM}\n\n{system}")
+            sysf.flush()
+        cmd, env = claude_p_command(sysf.name if system else None)
+        return _run_claude_p(cmd, env, prompt, len(system or "") + len(prompt), timeout)
 
-    cmd, env = claude_p_command()
-    prompt_kb = len(full_prompt.encode("utf-8")) / 1024
+
+def _run_claude_p(cmd, env, prompt, total_chars, timeout):
+    prompt_kb = total_chars / 1024
     try:
         result = subprocess.run(
             cmd,
-            input=full_prompt,
+            input=prompt,
             capture_output=True, text=True, timeout=timeout,
             env=env,
         )
