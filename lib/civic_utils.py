@@ -133,6 +133,13 @@ def _run_claude_p(cmd, env, prompt, total_chars, timeout):
         return None
 
 
+# The topics the housing grading doctrine draws on. Scoring and council profiles
+# load only these: on 2026-11-28 the same profiles and ambiguity judgments came
+# out within run-to-run noise on these 192 KB as on the full 389 KB.
+HOUSING_TOPICS = ["ca-housing-law", "housing-advocacy", "coastal-zone",
+                  "land-use-analysis"]
+
+
 def load_analysis_context(topics=None, skill_names=None):
     """Load analytical knowledge + watchdog skills for LLM system context.
 
@@ -143,10 +150,12 @@ def load_analysis_context(topics=None, skill_names=None):
     Args:
         topics: List of topic directory names to load (e.g. ["ca-housing-law",
                 "housing-advocacy"]). None loads all topics.
-        skill_names: Watchdog skill directories to load. Default: ["ca-housing-law"].
+        skill_names: Watchdog skill directories to load. Default: none. The
+                ca-housing-law intel feed stopped updating on 2026-06-28 and
+                was 264 KB of links presented to the model as recent.
     """
     if skill_names is None:
-        skill_names = ["ca-housing-law"]
+        skill_names = []
 
     parts = []
 

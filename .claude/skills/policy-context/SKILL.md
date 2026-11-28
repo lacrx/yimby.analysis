@@ -80,7 +80,7 @@ All paths below are ready for `gh api` — use as `{article_path}` in Step 2.
 
 ## Current events context
 
-For recent 90-day housing/policy developments, read the watchdog intel feed:
+The watchdog intel feed stopped updating on 2026-06-28, so it is not current events. Search for recent developments instead. It is kept here only for history:
 ```
 /home/thomas/repos/yimby.watchdog/.claude/skills/ca-housing-law/recent-developments.md
 ```

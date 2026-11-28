@@ -34,7 +34,7 @@ gh api repos/lacrx/{repo}/contents/{path} -H "Accept: application/vnd.github.raw
 
 **For Claude Code sessions:** invoke `/policy-context` — it walks you through the discovery flow and tells you which articles to fetch based on the task.
 
-**For analysis scripts:** a local cache in `knowledge/<topic>/` is maintained by `sync_knowledge.py` (auto-discovers from QUICK-REF.md). `load_analysis_context()` in `lib/civic_utils.py` loads cached articles + watchdog intel feed into LLM system context. Pass `topics=` to filter by directory. Run `python3 sync_knowledge.py` to refresh.
+**For analysis scripts:** a local cache in `knowledge/<topic>/` is maintained by `sync_knowledge.py` (auto-discovers from QUICK-REF.md). `load_analysis_context()` in `lib/civic_utils.py` loads cached articles into LLM system context. Pass `topics=` to filter by directory; `skill_names=["ca-housing-law"]` adds the watchdog intel feed, which is off by default because it stopped updating on 2026-06-28. Run `python3 sync_knowledge.py` to refresh.
 
 ## Analytical Framework
 
@@ -80,7 +80,7 @@ These are hard constraints, not guidelines:
 watchdog/data/structured/meetings-combined.jsonl  →  leadership_profiles.py
 watchdog/data/structured/monthly-digests.jsonl     →  executive_summaries.py
 watchdog/data/structured/all-records.jsonl         →  council_member_summaries.py
-watchdog/.claude/skills/ca-housing-law/            →  load_analysis_context() (intel feed)
+watchdog/.claude/skills/ca-housing-law/            →  load_analysis_context(skill_names=...) (intel feed, stale, off by default)
 ```
 
 **Etrakit filing data** (distinct from meeting records):
@@ -118,7 +118,7 @@ All analysis scripts support two modes:
 - `--mode local`: uses `claude -p` (subscription, $0 marginal cost). Default for most scripts.
 - `--mode api`: uses Claude API via `anthropic` SDK. Costs money. Use for batch runs or when `claude -p` is unavailable.
 
-Both modes inject knowledge articles + watchdog skills via `load_analysis_context()`. Pass `topics=["ca-housing-law", "housing-advocacy"]` to limit which article directories are loaded (default: all).
+Both modes inject knowledge articles via `load_analysis_context()`. `score_records.py` and `council_member_summaries.py` pass `topics=HOUSING_TOPICS` (the four topics the grading doctrine draws on); executive summaries and leadership profiles load all topics, because they cover transport, budget and regional bodies. The intel feed is off by default.
 
 ## Working With Analysis Scripts
 
