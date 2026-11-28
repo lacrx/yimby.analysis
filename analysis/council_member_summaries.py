@@ -27,7 +27,7 @@ if ENV_FILE.exists():
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip())
 
-from civic_utils import claude_local_call, all_meetings_dirs, watchdog_data_dir, load_scored_records, load_analysis_context
+from civic_utils import claude_local_call, all_meetings_dirs, watchdog_data_dir, load_scored_records, load_analysis_context, HOUSING_TOPICS
 sys.path.insert(0, str(REPO_ROOT))
 import config
 
@@ -40,7 +40,7 @@ MODE = "api"
 client = None
 
 
-SKILLS_CONTEXT = load_analysis_context()
+SKILLS_CONTEXT = load_analysis_context(topics=HOUSING_TOPICS)
 
 
 def call_claude(prompt, max_tokens=4000):

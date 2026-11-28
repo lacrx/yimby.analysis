@@ -33,7 +33,7 @@ if ENV_FILE.exists():
             k, v = line.split("=", 1)
             os.environ.setdefault(k.strip(), v.strip())
 
-from civic_utils import claude_local_call, claude_api_call, watchdog_data_dir, load_analysis_context
+from civic_utils import claude_local_call, claude_api_call, watchdog_data_dir, load_analysis_context, HOUSING_TOPICS
 
 WATCHDOG_DATA = watchdog_data_dir()
 STRUCTURED_DIR = WATCHDOG_DATA / "structured"
@@ -114,7 +114,7 @@ DOGWHISTLE_RE = re.compile("|".join(DOGWHISTLE_PATTERNS), re.IGNORECASE)
 # Skills / LLM support (only used for ambiguity resolution)
 # ---------------------------------------------------------------------------
 
-SKILLS_CONTEXT = load_analysis_context()
+SKILLS_CONTEXT = load_analysis_context(topics=HOUSING_TOPICS)
 
 
 def call_claude(prompt, max_tokens=2000):
@@ -421,6 +421,9 @@ def detect_ambiguities(record):
                 })
 
         for idx, quote in enumerate(quotes):
+            # Newer extractions store {"speaker", "quote"}; older ones a string.
+            if isinstance(quote, dict):
+                quote = quote.get("quote") or ""
             if DOGWHISTLE_RE.search(quote):
                 ambiguities.append({
                     "type": "dogwhistle",
