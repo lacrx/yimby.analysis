@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -11,6 +12,75 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILE = REPO_ROOT / "config.yaml"
+
+# Four scripts load .env themselves; density_cap_impact, downtown_units and filed_units
+# do not. setdefault, so a value a script or the shell already set wins.
+_ENV_FILE = REPO_ROOT / ".env"
+if _ENV_FILE.exists():
+    for _line in _ENV_FILE.read_text().splitlines():
+        _line = _line.strip()
+        if _line and not _line.startswith("#") and "=" in _line:
+            _k, _v = _line.split("=", 1)
+            os.environ.setdefault(_k.strip(), _v.strip().strip("\"'"))
+
+
+def _init_error_tracking():
+    """Send errors to the factory's GlitchTip (github.com/lacrx/factory) when SENTRY_DSN is
+    set, from .env or the environment. Every analysis script imports this module, so this
+    is the one place to start it. Unhandled exceptions are sent by the SDK's excepthook. Never raises.
+
+    Locals are not sent: a frame can hold a whole prompt or the 261k-token context.
+    """
+    dsn = os.environ.get("SENTRY_DSN", "").strip()
+    if not dsn:
+        return False
+    os.environ.setdefault("SENTRY_AGENT_HINTS", "0")
+    try:
+        import sentry_sdk
+
+        sentry_sdk.init(
+            dsn=dsn,
+            environment=os.environ.get("SENTRY_ENVIRONMENT", "production"),
+            data_collection={"user_info": False, "http_bodies": [], "stack_frame_variables": False},
+            traces_sample_rate=None,
+            auto_enabling_integrations=False,
+            shutdown_timeout=1,
+        )
+    except Exception as exc:
+        print(f"civic_utils: error tracking not started: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
+ERROR_TRACKING = _init_error_tracking()
+_reported = set()
+
+
+def report_failure(kind, detail=""):
+    """One GlitchTip event for a failure the code handled (it printed and returned None).
+
+    Grouped by script and kind, never by detail, which carries a return code or a size.
+    Sent once per kind per process: a session limit fails every remaining call in a
+    scoring run, and that is one problem, not hundreds.
+    """
+    if not ERROR_TRACKING or kind in _reported:
+        return
+    _reported.add(kind)
+    try:
+        import sentry_sdk
+
+        script = Path(sys.argv[0]).name or "?"
+        with sentry_sdk.new_scope() as scope:
+            scope.fingerprint = failure_fingerprint(script, kind)
+            scope.set_tag("kind", kind)
+            scope.set_tag("script", script)
+            sentry_sdk.capture_message(f"{script}: {kind}: {str(detail)[:300]}", level="error")
+    except Exception:
+        pass
+
+
+def failure_fingerprint(script, kind):
+    return ["analysis_failed", script, kind]
 
 _config_cache = None
 
@@ -122,14 +192,18 @@ def _run_claude_p(cmd, env, prompt, total_chars, timeout):
             return result.stdout.strip()
         if result.stderr:
             print(f"  claude -p error (rc={result.returncode}, {prompt_kb:.0f}KB prompt): {result.stderr[:300]}")
+            report_failure("claude -p error", f"rc={result.returncode}: {result.stderr[:300]}")
         else:
             print(f"  claude -p failed silently (rc={result.returncode}, {prompt_kb:.0f}KB prompt, stdout={len(result.stdout)}B)")
+            report_failure("claude -p empty", f"rc={result.returncode}, {prompt_kb:.0f}KB prompt")
         return None
     except FileNotFoundError:
         print("  claude CLI not found.")
+        report_failure("claude CLI not found")
         return None
     except subprocess.TimeoutExpired:
         print(f"  claude -p timed out ({timeout}s)")
+        report_failure("claude -p timeout", f"{timeout}s, {prompt_kb:.0f}KB prompt")
         return None
 
 
