@@ -34,20 +34,22 @@ October 2023 vote onward.
 
 Method: HCD APR Table A is the source, because it carries real unit counts
 rather than parsed prose and covers ministerial approvals. Rows are grouped by
-APP_SUBMIT_DT year (filed, not approved), units from TOT_PROPOSED_UNITS, and
-placed by joining APN to a parcel centroid and running point-in-polygon against
-the D-District boundary GeoJSON.
+APP_SUBMIT_DT year (filed, not approved), units from TOT_PROPOSED_UNITS.
 
-Why this reports join coverage so loudly: rows whose APN is missing from the
-centroid file are counted as neither downtown nor rest, they are silently
-dropped. Coverage swings from 30% to 97% by year, so a downtown figure without
-its coverage number is not interpretable. 2020 and 2021 in particular are soft.
+Placement, first that works: the APN's parcel centroid in stoside.data's
+parcels file, then the zone the city GIS returned for that APN (watchdog's
+reference/apn-zones.json, "D-" prefix), then the row's own LATITUDE/LONGITUDE,
+point-in-polygon against the D-District boundary. Zone beats coordinates
+because vague addresses ("MISSION AVE" for Blocks 5 & 20, zone D-1) geocode
+to a street 1.8 km away. Until 2026-11-30 only the centroid was used, and
+563 rows (4,348 units) whose APN is not in the parcels file were dropped,
+which is why this ran under the KB's 2023 figure (1,092 vs 1,465).
 
-These totals run BELOW the figures in the policy KB article
-coastal-zone/oceanside-density-cap-findings, which reports 1,465 downtown units
-for 2023 and 35 for 2025 against this script's 1,092 and 29. The gap is the APN
-join, not a disagreement about geography. Prefer the KB figures when quoting
-numbers, or improve the join first.
+Two kinds of repeat are handled. A filing HCD lists in two APR years (same
+APN, tracking ID, unit category and submit date) counts once. A project
+refiled under a new number in a later year (712 Seagaze Dr: 2021, 2022,
+2023) counts in "filed" every time, which is what Table A records, and only
+in its first year in "new", keyed by APN and street address.
 
 This script counts units; it does not by itself establish policy impact. For
 that, use the three-check method in the KB article
@@ -58,10 +60,10 @@ genuinely new applications from refiled or revised pre-cap projects riding
 SB 330 vesting, which a raw APP_SUBMIT_DT count will not do. Downtown filings
 in 2024 were almost entirely the latter.
 
-Do NOT use the etrakit `is_downtown` field for a time series. Zone enrichment
-has barely run for 2020-2025, and 783 of 1,965 housing permits sit on 50
-parcels the city GIS cannot find, one of which (APN 1571008400) carries 406
-permits by itself and is plainly a data-entry default rather than a parcel.
+Do NOT use the etrakit `is_downtown` field for a time series. Most 2020-24
+permits were scraped without an APN, so the field is null (unknown) for them
+since yimby.watchdog#21; only 2025 on is mostly placed. APN 1571008400
+(North River Farms) carries 406 new-house permits by itself.
 
 Usage:
     python downtown_units.py                 # table with join coverage
@@ -84,7 +86,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from civic_utils import _load_downtown_boundary, _load_apn_centroids, watchdog_data_dir
 import config
 
-# Join coverage below this fraction means the year's downtown figure cannot
+# Placement coverage below this fraction means the year's downtown figure cannot
 # carry an argument on its own.
 COVERAGE_WARN = 0.90
 
@@ -101,52 +103,105 @@ def submit_year(value):
         return None
 
 
-def tally(city="oceanside", since=2018):
-    """Downtown vs rest filed units per year, with the APN join coverage."""
+def load_apn_zones():
+    """APN -> zone codes the city GIS returned, from the watchdog's enrich cache."""
+    path = watchdog_data_dir() / "reference" / "apn-zones.json"
+    if not path.exists():
+        return {}
+    cache = json.loads(path.read_text())
+    return {apn: e["zones"] for apn, e in cache.items() if e.get("zones") and not e.get("error")}
+
+
+def place(row, centroids, zones, boundary):
+    """(is_downtown, method) for one APR row, or (None, None) if nothing places it."""
     from shapely.geometry import Point
 
+    apn = (row.get("APN", "") or "").replace("-", "")
+    if apn in centroids:
+        lon, lat = centroids[apn]
+        return boundary.contains(Point(lon, lat)), "centroid"
+    if apn in zones:
+        return any(z.startswith("D-") for z in zones[apn]), "zone"
+    try:
+        lat, lon = float(row.get("LATITUDE") or 0), float(row.get("LONGITUDE") or 0)
+    except ValueError:
+        lat = lon = 0
+    if lat and lon:
+        return boundary.contains(Point(lon, lat)), "latlon"
+    return None, None
+
+
+def tally(city="oceanside", since=2018):
+    """Downtown vs rest filed units per year, with placement coverage.
+
+    "downtown" and "rest" count every distinct filing; "downtown_new" counts a
+    project only in the first year its parcel and address appear.
+    """
     boundary = _load_downtown_boundary()
     if not boundary:
         raise SystemExit("No D-District boundary available (expected d-district-zoning.geojson)")
     centroids = _load_apn_centroids()
     if not centroids:
         raise SystemExit("No parcel centroids available for the APN join")
+    zones = load_apn_zones()
     apr = watchdog_data_dir() / "hcd-apr-tablea.csv"
     if not apr.exists():
         raise SystemExit(f"APR Table A not found: {apr}")
 
-    years = defaultdict(lambda: {
-        "downtown": 0, "rest": 0, "rows": 0, "joined": 0, "units_dropped": 0,
-    })
+    rows = []
     with open(apr) as fh:
         for row in csv.DictReader(fh):
             if city.lower() not in (row.get("JURIS_NAME", "") or "").lower():
                 continue
             year = submit_year(row.get("APP_SUBMIT_DT", ""))
-            if year is None or year < since:
-                continue
-            try:
-                units = int(float(row.get("TOT_PROPOSED_UNITS", 0) or 0))
-            except (ValueError, TypeError):
-                units = 1
-            units = max(units, 1)
+            if year is not None:
+                rows.append((year, row))
+    rows.sort(key=lambda yr: (yr[0], yr[1].get("APP_SUBMIT_DT", "")))
 
-            bucket = years[year]
-            bucket["rows"] += 1
-            apn = (row.get("APN", "") or "").replace("-", "")
-            if apn not in centroids:
-                bucket["units_dropped"] += units
-                continue
-            bucket["joined"] += 1
-            lon, lat = centroids[apn]
-            if boundary.contains(Point(lon, lat)):
-                bucket["downtown"] += units
-            else:
-                bucket["rest"] += units
+    years = defaultdict(lambda: {
+        "downtown": 0, "rest": 0, "downtown_new": 0, "rows": 0, "placed": 0,
+        "by": defaultdict(int), "units_dropped": 0, "repeats_skipped": 0,
+    })
+    seen_filing = set()
+    first_year = {}
+    for year, row in rows:
+        apn = (row.get("APN", "") or "").replace("-", "")
+        filing = (apn, row.get("JURS_TRACKING_ID", ""), row.get("UNIT_CAT", ""),
+                  row.get("APP_SUBMIT_DT", ""))
+        project = (apn, " ".join((row.get("STREET_ADDRESS", "") or "").upper().split()))
+        first_year.setdefault(project, year)
+        if year < since:
+            seen_filing.add(filing)
+            continue
+        bucket = years[year]
+        if filing in seen_filing:
+            bucket["repeats_skipped"] += 1
+            continue
+        seen_filing.add(filing)
+        try:
+            units = int(float(row.get("TOT_PROPOSED_UNITS", 0) or 0))
+        except (ValueError, TypeError):
+            units = 1
+        units = max(units, 1)
+
+        bucket["rows"] += 1
+        downtown, method = place(row, centroids, zones, boundary)
+        if method is None:
+            bucket["units_dropped"] += units
+            continue
+        bucket["placed"] += 1
+        bucket["by"][method] += 1
+        if downtown:
+            bucket["downtown"] += units
+            if first_year[project] == year:
+                bucket["downtown_new"] += units
+        else:
+            bucket["rest"] += units
 
     for bucket in years.values():
+        bucket["by"] = dict(bucket["by"])
         bucket["total"] = bucket["downtown"] + bucket["rest"]
-        bucket["coverage"] = bucket["joined"] / bucket["rows"] if bucket["rows"] else 0.0
+        bucket["coverage"] = bucket["placed"] / bucket["rows"] if bucket["rows"] else 0.0
         bucket["downtown_pct"] = (
             round(bucket["downtown"] / bucket["total"] * 100) if bucket["total"] else 0
         )
@@ -175,24 +230,24 @@ def main():
             "city": args.city,
             "metric": "filed housing units inside the Article 12 D-Downtown District",
             "source": "HCD APR Table A, APP_SUBMIT_DT year, TOT_PROPOSED_UNITS",
-            "placement": "APN to parcel centroid, point-in-polygon against D-District boundary",
+            "placement": "parcel centroid, else GIS zone for the APN, else the row's lat/lon; D-District boundary",
             "years": {str(y): b for y, b in sorted(years.items())},
         }, indent=2))
         return
 
     print("=== FILED HOUSING UNITS, D-DOWNTOWN DISTRICT vs REST OF CITY ===")
     print("    source: HCD APR Table A, by APP_SUBMIT_DT (filed, not approved)")
-    print("    placement: APN centroid, point-in-polygon on the D-District boundary\n")
-    print(f"  {'year':<6}{'downtown':>10}{'rest':>8}{'dt share':>10}{'APN join':>10}{'units unplaced':>16}")
+    print("    placement: parcel centroid, else GIS zone, else the row's lat/lon\n")
+    print(f"  {'year':<6}{'downtown':>10}{'dt new':>8}{'rest':>8}{'dt share':>10}{'placed':>8}{'units unplaced':>16}")
     for y, b in sorted(years.items()):
         flag = "  <-- low coverage" if b["coverage"] < COVERAGE_WARN else ""
-        print(f"  {y:<6}{b['downtown']:>10}{b['rest']:>8}{b['downtown_pct']:>9}%"
-              f"{round(b['coverage'] * 100):>9}%{b['units_dropped']:>16}{flag}")
+        print(f"  {y:<6}{b['downtown']:>10}{b['downtown_new']:>8}{b['rest']:>8}{b['downtown_pct']:>9}%"
+              f"{round(b['coverage'] * 100):>7}%{b['units_dropped']:>16}{flag}")
 
     weak = [str(y) for y, b in sorted(years.items()) if b["coverage"] < COVERAGE_WARN]
-    print(f"\n  Units unplaced are rows whose APN is missing from the centroid file."
-          f"\n  They count as neither downtown nor rest, so a year's downtown figure is"
-          f"\n  only as good as its join coverage.")
+    print(f"\n  'dt new' counts a downtown project only in the first year its parcel and"
+          f"\n  address appear; refilings under a new number count in 'downtown' only."
+          f"\n  Units unplaced have no parcel, zone or coordinates and count nowhere.")
     if weak:
         print(f"  Treat these years as soft, coverage under {round(COVERAGE_WARN * 100)}%: {', '.join(weak)}")
     print("\n  The current year is absent until the APR is filed in April of the"
