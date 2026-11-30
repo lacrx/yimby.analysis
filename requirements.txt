@@ -1,2 +1,4 @@
 anthropic>=0.40.0
 pyyaml>=6.0
+# Errors to the factory's GlitchTip; inert without SENTRY_DSN (lib/civic_utils.py).
+sentry-sdk>=3.0,<4
