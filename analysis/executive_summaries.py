@@ -385,7 +385,13 @@ def _ledger_vote(v, meeting_date, dates_on_file):
         line += f" (no: {', '.join(v['no'])})"
     if v.get("abstain"):
         line += f" (abstain: {', '.join(v['abstain'])})"
-    return line
+    return line + _unverified(v)
+
+
+def _unverified(item):
+    """Marker for a fact the watchdog could not find in its source document."""
+    reasons = item.get("_unverified")
+    return f" [unverified: {', '.join(map(str, reasons))}]" if reasons else ""
 
 
 def _ledger_housing(h, record_has_ids):
@@ -406,7 +412,7 @@ def _ledger_housing(h, record_has_ids):
         line += f" → {outcome}"
     if h.get("state_law_flags"):
         line += f" [{', '.join(map(str, h['state_law_flags']))}]"
-    return line
+    return line + _unverified(h)
 
 
 def _ledger_fiscal(f):
@@ -512,6 +518,8 @@ Report, with dates, names and numbers exactly as given:
 Facts only: no assessment, no advocacy framing, no recommendations. Skip anything procedural. Use short bullets grouped by topic. Under 500 words.
 
 Only name people who appear by name in the ledger. Never invent or complete a name.
+
+A line marked [unverified: ...] holds a fact the source document did not confirm (a unit count, voter names or a vote tally). Keep it, and say "unverified" next to that fact.
 
 {DATES_RULE}
 
