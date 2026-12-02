@@ -1,0 +1,26 @@
+# Calls the shared workflows in lacrx/ci. The steps live there; this file only says which
+# ones this repository runs and with what. Spec: vault claude-brain/specs/2026-12-02-central-ci.md.
+#
+# The analysis itself never runs here: it needs `claude -p` and the watchdog's data on
+# workhorse. This checks the offline part: the unit tests and that every script compiles.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  spec-gate:
+    uses: lacrx/ci/.github/workflows/spec-gate.yml@main
+  python:
+    uses: lacrx/ci/.github/workflows/python.yml@main
+    with:
+      # shapely and sentry-sdk are optional at runtime; without them 5 tests skip.
+      install: pyyaml boto3 shapely sentry-sdk anthropic
+      test: python -m unittest discover -s tests -v
