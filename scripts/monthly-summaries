@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Refresh the executive summaries from the watchdog's monthly digests. Cron
-# runs it at 05:30 on the 2nd, after the nightly pipeline and the 1st-of-month
-# APR refresh. Every year is checked, but only chunks whose digests changed go
-# to claude -p (see cache_is_fresh); a year or the overall summary is rewritten
-# only when something under it changed.
+# Refresh the executive summaries from the watchdog's merged meeting records.
+# Cron runs it at 05:30 on the 2nd, after the nightly pipeline and the
+# 1st-of-month APR refresh. Every year is checked, but only quarters whose lean
+# ledger changed go to claude -p (see cache_is_fresh); a year or the overall
+# summary is rewritten only when something under it changed.
 #
 #   scripts/monthly-summaries            # log goes to output/summaries-cron.log
 set -u
