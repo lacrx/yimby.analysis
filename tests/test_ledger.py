@@ -39,6 +39,7 @@ class LedgerLines(unittest.TestCase):
         rec = meeting(
             "2026-06-24",
             votes=[{"item": "Approve 547-unit Transit Center housing", "result": "approved 5-0"},
+                   {"item": "Final Map T22-00005 for Pacifica Townhomes", "result": "approved 5-0"},
                    {"item": "Proclaim Arbor Day", "result": "approved 5-0"}],
             housing_items=[
                 {"item_id": "item-9", "type": "density", "description": "810 Mission", "units": 206,
@@ -54,7 +55,7 @@ class LedgerLines(unittest.TestCase):
                                {"member": "Weiss", "action": "voted no", "on": "housing item"}],
             key_quotes=["a long quote"], public_comments=["a comment"])
         text = es.format_ledger([rec])
-        for kept in ("547-unit", "810 Mission (206 units)", "Affordable housing loan ($2,000,000)",
+        for kept in ("547-unit", "Pacifica Townhomes", "810 Mission (206 units)", "Affordable housing loan ($2,000,000)",
                      "65915", "Weiss voted no"):
             self.assertIn(kept, text)
         for dropped in ("Arbor Day", "Program 11", "Warrant", "webinar", "Uniform", "Smith v.",

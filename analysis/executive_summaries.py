@@ -346,6 +346,11 @@ _HOUSING_CORE = re.compile(
     r"|evict\w*|relocation|displace\w*|adus?|jadus?|accessory dwelling|dwelling units?"
     r"|impact fees?|development fees?|cdbg|home program|homeless\w*|parking minimums?"
     r"|lcpa?|local coastal|sb ?\d+|ab ?\d+|haa|housing element)\b", re.I)
+# Project actions whose item text names no policy keyword ("Final Map for
+# Pacifica Townhomes") are still housing votes.
+_PROJECT_WORDS = re.compile(
+    r"\b(townhomes?|condo\w*|apartments?|units?|homes|final map|tentative map|tract"
+    r"|development plan|shelter|manufactured homes?|mobile ?homes?)\b", re.I)
 # A legal flag earns a line only when it is about state housing law or tenants:
 # the year summary's state-mandate section. Permit prerequisites (CWA 404,
 # endangered species, easements) are packet detail.
@@ -367,7 +372,8 @@ def _ledger_vote(v, meeting_date, dates_on_file):
     cast = v.get("meeting_date")
     if cast and cast != meeting_date and cast in dates_on_file:
         return None  # recounted; the record of the meeting that cast it has it
-    if not _filter_vote(v):
+    if not (_filter_vote(v) or _HOUSING_CORE.search(str(v.get("item") or ""))
+            or _PROJECT_WORDS.search(str(v.get("item") or ""))):
         return None
     line = f"VOTE: {_clip(v.get('item'), 300)} → {v.get('result', '?')}"
     if cast and cast != meeting_date:
