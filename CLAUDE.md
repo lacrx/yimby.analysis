@@ -10,7 +10,7 @@ This repo generates advocacy intelligence from structured municipal meeting data
 - `config.py` — SSM/YAML config loader (identical to watchdog's)
 - `config.local.yaml` — local dev config with figures, keywords, lens (gitignored)
 - `config.yaml` — path to watchdog data directory
-- `analysis/executive_summaries.py` — yearly governance summaries. A month-cache chunk is reused only while its `.inputs` file matches the digests' `_source_hash`, so a fixed digest regenerates its chunk and year
+- `analysis/executive_summaries.py`: yearly governance summaries. It reads the primary city's merged meeting records (finished months only) and compiles a lean ledger: votes, housing actions, fiscal items of $100k or more that name housing, legal flags on state housing law, and named dissent. It drops quotes, comments, litigation listings and packet background. Each quarter's ledger goes to `claude -p` on Sonnet with no knowledge context, as a factual brief cached in `ledger-cache/`. A brief is reused while its `.inputs` hash of the exact ledger text matches, so a change the ledger filters out costs no call. Only the year and overall steps use Opus and the knowledge articles
 - `scripts/monthly-summaries` — the cron entry point: `30 5 2 * *` on workhorse, after the watchdog's nightly run and its 1st-of-month APR refresh. Checks every year and the overall summary, but sends only changed chunks to `claude -p`; log in `output/summaries-cron.log`. The crontab line is not in any repo, so check `crontab -l` before assuming it runs
 - `analysis/leadership_profiles.py` — per-official profiles with grading
 - `analysis/council_member_summaries.py` — council-specific profiles
@@ -79,7 +79,7 @@ These are hard constraints, not guidelines:
 
 ```
 watchdog/data/structured/meetings-combined.jsonl  →  leadership_profiles.py
-watchdog/data/structured/monthly-digests.jsonl     →  executive_summaries.py
+watchdog/data/structured/meetings/*.json          →  executive_summaries.py (quarterly ledger)
 watchdog/data/structured/all-records.jsonl         →  council_member_summaries.py
 watchdog/.claude/skills/ca-housing-law/            →  load_analysis_context(skill_names=...) (intel feed, stale, off by default)
 ```
@@ -119,7 +119,7 @@ All analysis scripts support two modes:
 - `--mode local`: uses `claude -p` (subscription, $0 marginal cost). Default for most scripts.
 - `--mode api`: uses Claude API via `anthropic` SDK. Costs money. Use for batch runs or when `claude -p` is unavailable.
 
-Both modes inject knowledge articles via `load_analysis_context()`. `score_records.py` and `council_member_summaries.py` pass `topics=HOUSING_TOPICS` (the four topics the grading doctrine draws on); executive summaries and leadership profiles load all topics, because they cover transport, budget and regional bodies. The intel feed is off by default.
+Both modes inject knowledge articles via `load_analysis_context()`, except the executive-summary ledger step, which compiles facts and runs without them. `score_records.py` and `council_member_summaries.py` pass `topics=HOUSING_TOPICS` (the four topics the grading doctrine draws on); executive summaries and leadership profiles load all topics, because they cover transport, budget and regional bodies. The intel feed is off by default.
 
 ## Working With Analysis Scripts
 

@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Generate executive summaries by year from monthly digest JSONL.
+"""Generate executive summaries by year from a lean quarterly ledger of the city's meetings.
 
 Usage:
-    python executive_summaries.py                              # claude -p + monthly digests ($0)
-    python executive_summaries.py --mode api                   # Claude API + monthly digests ($)
+    python executive_summaries.py                              # claude -p + quarterly ledger ($0)
+    python executive_summaries.py --mode api                   # Claude API + quarterly ledger ($)
     python executive_summaries.py --source jsonl               # per-record JSONL (more detail, more tokens)
 """
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import sys
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -51,11 +53,16 @@ def _city_name():
 SKILLS_CONTEXT = load_analysis_context()
 
 
-def call_claude(prompt, max_tokens=2000, system=None, timeout=600):
+# The quarterly ledger step compiles facts; it needs no knowledge context and no
+# Opus. Only `claude -p` takes this; API mode keeps its one model.
+LEDGER_MODEL = "sonnet"
+
+
+def call_claude(prompt, max_tokens=2000, system=None, timeout=600, model=None):
     """Route to API or local based on MODE."""
     sys_ctx = system if system is not None else SKILLS_CONTEXT
     if MODE == "local":
-        return claude_local_call(prompt, system=sys_ctx, timeout=timeout)
+        return claude_local_call(prompt, system=sys_ctx, timeout=timeout, model=model)
     else:
         from civic_utils import claude_api_call
         response = claude_api_call(
@@ -140,27 +147,36 @@ def load_jsonl_by_year(agency_filter=None):
     return by_year
 
 
-def load_monthly_by_year():
-    """Load monthly digests grouped by year → list of digests (not per-body)."""
-    monthly_jsonl = STRUCTURED_DIR / "monthly-digests.jsonl"
-    if not monthly_jsonl.exists():
-        print(f"Monthly digests not found: {monthly_jsonl}")
-        print("Run monthly_rollup.py first, or use --source jsonl")
+def load_city_meetings_by_year(city, today=None):
+    """Merged meeting records for one city, grouped by year, finished months only.
+
+    The monthly digest mixes every agency into one record, so a prompt about one
+    city carried all sixteen. Per-meeting records keep the meeting date, which the
+    ledger needs to tell a vote taken from one recounted. The current month is
+    left out: it holds a few days of minutes and agendas for meetings not yet held.
+    """
+    if not MERGED_DIR.exists():
+        print(f"Merged meetings not found: {MERGED_DIR}")
+        print("Run the watchdog's meeting_merge.py first, or use --source jsonl")
         sys.exit(1)
-
+    cutoff = (today or date.today()).strftime("%Y-%m")
+    needle = city.lower()
     by_year = defaultdict(list)
-    with open(monthly_jsonl) as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            digest = json.loads(line)
-            month = digest.get("month", "")
-            if len(month) < 4:
-                continue
-            year = int(month[:4])
-            by_year[year].append(digest)
-
+    for jf in sorted(MERGED_DIR.glob("*.json")):
+        try:
+            r = json.loads(jf.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        d = str(r.get("date") or "")
+        if needle not in str(r.get("agency") or "").lower():
+            continue
+        try:
+            datetime.strptime(d[:10], "%Y-%m-%d")
+        except ValueError:
+            continue
+        if d[:7] >= cutoff:
+            continue
+        by_year[int(d[:4])].append(r)
     return by_year
 
 
@@ -283,10 +299,6 @@ def format_records_for_prompt(records, scored_data=None):
     return "\n\n".join(parts)
 
 
-def _month_cache_dir():
-    return OUTPUT_DIR / "month-cache"
-
-
 def chunk_records(records, max_chars=120000):
     """Group records into chunks that fit under max_chars when formatted.
 
@@ -315,61 +327,183 @@ def chunk_records(records, max_chars=120000):
     return chunks
 
 
-def chunk_months(digests, max_chars=120000):
-    """Group monthly digests into chunks that fit under max_chars when formatted."""
-    return chunk_records(digests, max_chars)
+# ── Quarterly ledger: the default year path ─────────────────────────────────
+#
+# Measured 2026-12-02 on the Oceanside records: of the text the old digest
+# formatter produced, votes were 4% and permits under 1%; the rest was quotes,
+# closed-session litigation listings, every warrant and change order, and
+# housing-element background a packet reprints. 72 of 137 months were cut at
+# 150k chars, so what survived was arbitrary. Each line kind below is kept only
+# where it can change what the year summary says.
+
+LEDGER_FISCAL_MIN = 100_000
+# Fiscal and legal lines must name the housing pipeline itself. The broad
+# RELEVANCE_KEYWORDS match by substring ("rent" in "current", "bus" in
+# "business", any "measure"), which let through salary steps and pier railings.
+_HOUSING_CORE = re.compile(
+    r"\b(housing|affordab\w*|inclusionary|in-lieu|density|zon(e|es|ing)|rezon\w*|upzon\w*"
+    r"|land use|general plan|specific plan|entitle\w*|subdivision|rhna|tenants?"
+    r"|evict\w*|relocation|displace\w*|adus?|jadus?|accessory dwelling|dwelling units?"
+    r"|impact fees?|development fees?|cdbg|home program|homeless\w*|parking minimums?"
+    r"|lcpa?|local coastal|sb ?\d+|ab ?\d+|haa|housing element)\b", re.I)
+# A legal flag earns a line only when it is about state housing law or tenants:
+# the year summary's state-mandate section. Permit prerequisites (CWA 404,
+# endangered species, easements) are packet detail.
+_LEGAL_CORE = re.compile(
+    r"\b(housing element|density bonus|rhna|haa|housing accountability|builder'?s remedy"
+    r"|sb ?\d+|ab ?\d+|gov(ernment)?\.? code|65915|65589|surplus land|inclusionary"
+    r"|fair housing|affh|tenants?|evict\w*|rent (control|stabiliz\w*)|lcpa?|local coastal"
+    r"|hcd|preempt\w*|ministerial)\b", re.I)
+_POSITION_ACTIONS = {"voted no", "abstained", "spoke against", "spoke for"}
+_LITIGATION = ("litigation", "closed session", " v. ", " vs. ")
 
 
-def summarize_month_chunk(chunk, year):
-    """Summarize a chunk of monthly digests (1+ months)."""
-    months = [d.get("month", "?") for d in chunk]
-    bodies = sorted(set(b for d in chunk for b in d.get("bodies", [])))
-    text = format_records_for_prompt(chunk, scored_data=SCORED_DATA)
-    count = len([r for r in chunk if not r.get("procedural_only")])
+def _clip(text, n):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n else text[: n - 1] + "…"
 
-    skip_system = len(text) > 100000
-    if len(text) > 150000:
-        text = text[:150000] + "\n[...truncated...]"
 
-    label = months[0] if len(months) == 1 else f"{months[0]} to {months[-1]}"
+def _ledger_vote(v, meeting_date, dates_on_file):
+    cast = v.get("meeting_date")
+    if cast and cast != meeting_date and cast in dates_on_file:
+        return None  # recounted; the record of the meeting that cast it has it
+    if not _filter_vote(v):
+        return None
+    line = f"VOTE: {_clip(v.get('item'), 300)} → {v.get('result', '?')}"
+    if cast and cast != meeting_date:
+        line += f" [cast {cast}]"
+    if v.get("no"):
+        line += f" (no: {', '.join(v['no'])})"
+    if v.get("abstain"):
+        line += f" (abstain: {', '.join(v['abstain'])})"
+    return line
 
+
+def _ledger_housing(h):
+    outcome = str(h.get("outcome") or "").strip()
+    # Background a packet reprints (housing-element programs, site tables) is
+    # "discussed" and tied to no agenda item; one 2026 meeting had 208 of them.
+    if outcome.lower() == "discussed" and not h.get("item_id"):
+        return None
+    line = f"HOUSING: [{h.get('type', '?')}] {_clip(h.get('description'), 400)}"
+    if h.get("units"):
+        line += f" ({h['units']} units)"
+    if h.get("address"):
+        line += f" @ {_clip(h['address'], 80)}"
+    if outcome:
+        line += f" → {outcome}"
+    if h.get("state_law_flags"):
+        line += f" [{', '.join(map(str, h['state_law_flags']))}]"
+    return line
+
+
+def _ledger_fiscal(f):
+    amount = f.get("amount")
+    if not _HOUSING_CORE.search(str(f.get("description") or "")):
+        return None
+    if isinstance(amount, (int, float)) and amount < LEDGER_FISCAL_MIN:
+        return None
+    line = f"FISCAL: {_clip(f.get('description'), 200)}"
+    if isinstance(amount, (int, float)):
+        line += f" (${amount:,.0f})"
+    return line
+
+
+def _ledger_legal(flag):
+    text = str(flag)
+    low = text.lower()
+    if any(k in low for k in _LITIGATION) or not _LEGAL_CORE.search(text):
+        return None
+    return f"LEGAL: {_clip(text, 300)}"
+
+
+def _ledger_position(p):
+    if p.get("action") not in _POSITION_ACTIONS or not _is_relevant(str(p.get("on", ""))):
+        return None
+    return f"POSITION: {p.get('member', '?')} {p['action']}: {_clip(p.get('on'), 150)}"
+
+
+def format_ledger(records):
+    """Lean, deduplicated fact lines for a set of meeting records, in date order.
+
+    Quotes and public comments are dropped: the year summary judges by votes, and
+    they were a fifth of the old input. Movers and seconders are dropped too; a
+    member's vote is in the VOTE line.
+    """
+    dates_on_file = {r.get("date") for r in records}
+    parts = []
+    for r in sorted(records, key=lambda r: (r.get("date", ""), r.get("body", ""))):
+        if r.get("procedural_only"):
+            continue
+        d = r.get("date", "?")
+        lines = []
+        lines += [_ledger_vote(v, d, dates_on_file) for v in r.get("votes", [])]
+        lines += [_ledger_housing(h) for h in r.get("housing_items", [])]
+        lines += [_ledger_fiscal(f) for f in r.get("fiscal_items", [])]
+        lines += [_ledger_legal(x) for x in r.get("legal_flags", [])]
+        lines += [_ledger_position(p) for p in r.get("council_positions", [])]
+        lines = list(dict.fromkeys(x for x in lines if x))
+        if lines:
+            parts.append(f"### {d} {r.get('body', '')}\n" + "\n".join(lines))
+    return "\n\n".join(parts)
+
+
+def quarter_of(record):
+    d = record.get("date", "")
+    return f"{d[:4]}-Q{(int(d[5:7]) - 1) // 3 + 1}"
+
+
+def ledger_chunks(records, max_chars=120000):
+    """(label, ledger text) per quarter; a quarter over max_chars splits by meeting.
+
+    A quarter keeps the cache stable: a new meeting re-runs its own quarter only.
+    """
+    by_q = defaultdict(list)
+    for r in records:
+        by_q[quarter_of(r)].append(r)
+    out = []
+    for q in sorted(by_q):
+        recs = sorted(by_q[q], key=lambda r: r.get("date", ""))
+        text = format_ledger(recs)
+        if not text:
+            continue
+        if len(text) <= max_chars:
+            out.append((q, text))
+            continue
+        part, size, n = [], 0, 1
+        for block in text.split("\n\n"):
+            if part and size + len(block) > max_chars:
+                out.append((f"{q}-part{n}", "\n\n".join(part)))
+                part, size, n = [], 0, n + 1
+            part.append(block[:max_chars])
+            size += len(block) + 2
+        if part:
+            out.append((f"{q}-part{n}" if n > 1 else q, "\n\n".join(part)))
+    return out
+
+
+def summarize_ledger_chunk(label, text):
+    """Compile one quarter's ledger into a factual brief for the year summary."""
     _city = _city_name()
     _state = config.get("identity/state", "")
-    _advocate_role = config.get("advocacy/advocate_role", "housing advocate")
-    prompt = f"""You are analyzing local government meeting records from {_city}, {_state} for a {_advocate_role}.
+    prompt = f"""Below is a ledger of {_city}, {_state} government actions for {label}, one block per meeting, headed by the meeting date and body. Compile it into a factual brief that a later step will analyse.
 
-Period: {label}
-Bodies active: {', '.join(bodies)}
-Substantive records: {count}
+Report, with dates, names and numbers exactly as given:
+- Housing project actions: project, units, address, outcome, vote split, who voted no, state-law flags
+- Zoning, density, parking, inclusionary and fee changes, and their direction
+- Tenant protections, affordable housing finance, RHNA and state-mandate items
+- Infrastructure and budget items relevant to development capacity
+- Every recorded dissent or abstention on these items, by name
 
-Provide a concise executive summary of government activity for this period. Focus on:
-- Housing project votes: approvals and denials, with unit counts, vote splits, and who dissented
-- Zoning and density actions: any changes to density caps, parking requirements, single-family zoning, or land use designations
-- Affordable housing: bond financing, inclusionary policy changes, CDBG/HOME allocations
-- Tenant protections: rent stabilization, relocation assistance, just-cause eviction measures
-- State housing mandate responses: RHNA compliance, SB 9/SB 10 implementation, "local control" resolutions
-- Budget and infrastructure decisions relevant to development capacity
-- Controversies or significant public opposition on housing/development items
-- Individual council member votes on contested items — name who voted which way
+Facts only: no assessment, no advocacy framing, no recommendations. Skip anything procedural. Use short bullets grouped by topic. Under 500 words.
 
-Analytical framework for housing assessment:
-- Approving housing projects (market-rate or affordable) = pro-housing. Blocking them = anti-housing.
-- Removing or raising density caps = pro-housing. Adding or maintaining caps = anti-housing.
-- Tenant protections (relocation assistance, just-cause eviction, rent stabilization) are genuinely pro-housing.
-- Using high inclusionary rates to block a SPECIFIC compliant project is anti-housing (poison pill). Raising citywide inclusionary rates as policy is pro-housing.
-- Judge by VOTES, not rhetoric. Note when stated positions contradict voting records.
-
-Be specific — name projects, vote counts, dollar amounts, who dissented. Skip procedural items.
-Keep it to 400-600 words.
-
-CRITICAL: Only name individuals who appear BY NAME in the source data below. NEVER invent, guess, or fill in names. Hallucinating names is worse than leaving a gap.
+Only name people who appear by name in the ledger. Never invent or complete a name.
 
 {DATES_RULE}
 
-Meeting data:
+Ledger:
 {text}"""
-
-    return call_claude(prompt, max_tokens=2000, system="" if skip_system else None)
+    return call_claude(prompt, max_tokens=2000, system="", model=LEDGER_MODEL)
 
 
 DATES_RULE = (
@@ -380,21 +514,27 @@ DATES_RULE = (
 )
 
 
-def chunk_inputs_key(chunk):
-    """The digest hashes a chunk summary was built from, one "month hash" per line."""
-    return "\n".join(f"{d.get('month', '?')} {d.get('_source_hash', '')}"
-                     for d in sorted(chunk, key=lambda d: d.get("month", ""))) + "\n"
+def _ledger_cache_dir():
+    return OUTPUT_DIR / "ledger-cache"
 
 
 def _inputs_file(cache_file):
     return cache_file.with_suffix(".inputs")
 
 
-def cache_is_fresh(cache_file, inputs):
-    """A cached chunk summary is reusable only if built from these exact digests.
+def ledger_inputs_key(text):
+    """Hash of the exact prompt input plus the prompt version.
 
-    A cache with no .inputs file predates this check and is treated as stale:
-    it was written from digests nobody can vouch for.
+    The old key was the digest's source hash, so a new quote or warrant re-ran the
+    month. This key changes only when a line the model would read changes.
+    """
+    return f"ledger-v1 {hashlib.sha256(text.encode()).hexdigest()}\n"
+
+
+def cache_is_fresh(cache_file, inputs):
+    """A cached chunk summary is reusable only if built from this exact input.
+
+    A cache with no .inputs file is treated as stale: nobody can vouch for it.
     """
     if not cache_file.exists() or cache_file.stat().st_size <= 100:
         return False
@@ -402,38 +542,32 @@ def cache_is_fresh(cache_file, inputs):
     return recorded.exists() and recorded.read_text() == inputs
 
 
-def summarize_year_monthly(year, digests, regenerated=None):
-    """Summarize a year using cached per-chunk monthly summaries.
+def summarize_year_ledger(year, records, regenerated=None):
+    """Summarize a year as cached quarterly briefs.
 
     Appends the label of every chunk it had to regenerate to `regenerated`.
     """
     if regenerated is None:
         regenerated = []
-    _month_cache_dir().mkdir(parents=True, exist_ok=True)
-    chunks = chunk_months(digests)
+    _ledger_cache_dir().mkdir(parents=True, exist_ok=True)
 
     chunk_summaries = []
-    for i, chunk in enumerate(chunks):
-        months = [d.get("month", "?") for d in chunk]
-        label = months[0] if len(months) == 1 else f"{months[0]}_to_{months[-1]}"
-        cache_file = _month_cache_dir() / f"{year}-{label}.md"
-        inputs = chunk_inputs_key(chunk)
-
+    for label, text in ledger_chunks(records):
+        cache_file = _ledger_cache_dir() / f"{label}.md"
+        inputs = ledger_inputs_key(text)
         if cache_is_fresh(cache_file, inputs):
             print(f"  Cached: {label}")
-            chunk_summaries.append(cache_file.read_text())
+            chunk_summaries.append(f"## {label}\n{cache_file.read_text()}")
             continue
-
-        print(f"  Summarizing {label} ({len(chunk)} digests)...")
-        result = summarize_month_chunk(chunk, year)
+        print(f"  Summarizing {label} ({len(text):,} chars)...")
+        result = summarize_ledger_chunk(label, text)
         if result is None:
             print(f"  WARNING: claude -p returned None for {label}, skipping.")
             continue
         cache_file.write_text(result)
         _inputs_file(cache_file).write_text(inputs)
         regenerated.append(label)
-        chunk_summaries.append(result)
-
+        chunk_summaries.append(f"## {label}\n{result}")
     return chunk_summaries
 
 
@@ -663,8 +797,9 @@ def main():
     parser = argparse.ArgumentParser(description="Generate executive summaries")
     parser.add_argument("--mode", choices=["api", "local"], default="local",
                         help="api=Claude API ($), local=claude -p (subscription, $0)")
-    parser.add_argument("--source", choices=["monthly", "jsonl"], default="monthly",
-                        help="monthly=monthly digests (default, 7x smaller), jsonl=individual records")
+    parser.add_argument("--source", choices=["ledger", "jsonl"], default="ledger",
+                        help="ledger=lean quarterly ledger of the city's meetings (default), "
+                             "jsonl=individual records per body (more tokens)")
     parser.add_argument("--year", type=int,
                         help="Generate summary for a single year only")
     parser.add_argument("--agency", type=str,
@@ -705,20 +840,15 @@ def main():
         OUTPUT_DIR = REPO_ROOT / "output" / "executive-summaries" / agency_slug
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    if agency_filter and source == "monthly":
-        print(f"WARNING: --agency filter requires --source jsonl (monthly digests are multi-agency).")
-        print(f"Switching to --source jsonl.")
-        source = "jsonl"
-
-    if source == "monthly":
-        by_year_raw = load_monthly_by_year()
+    if source == "ledger":
+        by_year_raw = load_city_meetings_by_year(agency_filter or _city_name())
     elif source == "jsonl":
         by_year_raw = load_jsonl_by_year(agency_filter=agency_filter)
     else:
         by_year_raw = load_summaries_by_year()
 
     year_summaries = {}
-    updated_years = []  # monthly path: years whose summary was rewritten this run
+    updated_years = []  # ledger path: years whose summary was rewritten this run
 
     years_to_process = sorted(by_year_raw.keys())
 
@@ -728,22 +858,22 @@ def main():
             return
         years_to_process = [args.year]
 
-    if source == "monthly":
-        # Monthly path: digests are per-month (not per-body), merge 2020 into 2021
+    if source == "ledger":
+        # Ledger path: one city's meetings by quarter; merge 2020 into 2021
         if 2020 in by_year_raw and 2021 in by_year_raw:
             by_year_raw[2021] = by_year_raw[2020] + by_year_raw[2021]
             years_to_process = [y for y in years_to_process if y != 2020]
 
         for year in years_to_process:
-            digests = by_year_raw[year]
+            records = by_year_raw[year]
             label = f"{year}" if year != 2021 else "2020-2021"
 
             print(f"\n{'='*60}")
-            print(f"Processing {label} ({len(digests)} monthly digests)")
+            print(f"Processing {label} ({len(records)} meetings)")
             print(f"{'='*60}")
 
             regenerated = []
-            chunk_summaries = summarize_year_monthly(year, digests, regenerated)
+            chunk_summaries = summarize_year_ledger(year, records, regenerated)
             if not args.force and not regenerated and year_summary_done(year):
                 outfile = OUTPUT_DIR / f"executive-summary-{label}.md"
                 content = outfile.read_text()
@@ -756,11 +886,9 @@ def main():
                 print(f"  WARNING: No chunk summaries produced for {label}.")
                 continue
 
-            combined = "\n\n".join(
-                f"## Period {i+1}\n{s}" for i, s in enumerate(chunk_summaries)
-            )
-            print(f"  Combining {len(chunk_summaries)} chunk summaries into year summary...")
-            year_exec = combine_year_summary(year, {"monthly data": combined})
+            combined = "\n\n".join(chunk_summaries)
+            print(f"  Combining {len(chunk_summaries)} quarterly briefs into year summary...")
+            year_exec = combine_year_summary(year, {"quarterly briefs": combined})
             year_summaries[year] = year_exec
 
             outfile = OUTPUT_DIR / f"executive-summary-{label}.md"

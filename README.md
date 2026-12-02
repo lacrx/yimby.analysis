@@ -6,7 +6,7 @@ Analytical lens (default: YIMBY/Strong Towns) and jurisdiction are configurable 
 
 ## What It Produces
 
-- **Executive summaries** — yearly governance narratives from monthly digests
+- **Executive summaries** — yearly governance narratives from a quarterly ledger of the primary city's meetings
 - **Council member summaries** — per-official housing advocacy profiles for primary city council + planning commission
 - **Leadership profiles** — cross-agency official profiles with letter grades (A through F)
 - **Record scoring** — deterministic scoring of individual meeting records against the advocacy framework
@@ -39,7 +39,7 @@ Key config values: `identity/primary_city`, `advocacy/lens`, `advocacy/advocate_
 
 ```
 watchdog/data/structured/meetings-combined.jsonl  →  leadership_profiles.py
-watchdog/data/structured/monthly-digests.jsonl     →  executive_summaries.py
+watchdog/data/structured/meetings/*.json          →  executive_summaries.py (quarterly ledger)
 watchdog/data/structured/all-records.jsonl         →  council_member_summaries.py
 watchdog/.claude/skills/ca-housing-law/             →  load_analysis_context(skill_names=...) (intel feed, stale, off by default)
 ```

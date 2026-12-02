@@ -138,7 +138,7 @@ CLAUDE_P_SYSTEM = ("You are a careful analyst of civic records. "
                    "Answer only from the material you are given.")
 
 
-def claude_p_command(system_file=None):
+def claude_p_command(system_file=None, model=None):
     """Return (argv, env) for a minimal `claude -p` billed to the subscription.
 
     No tools, MCP servers, skills, hooks, CLAUDE.md or memory; text output.
@@ -149,6 +149,7 @@ def claude_p_command(system_file=None):
     system = (["--system-prompt-file", str(system_file)] if system_file
               else ["--system-prompt", CLAUDE_P_SYSTEM])
     cmd = ["claude", "-p", "--output-format", "text",
+           *(["--model", model] if model else []),
            *system,
            "--tools", "",
            "--strict-mcp-config",
@@ -160,7 +161,7 @@ def claude_p_command(system_file=None):
     return cmd, env
 
 
-def claude_local_call(prompt, system=None, timeout=300):
+def claude_local_call(prompt, system=None, timeout=300, model=None):
     """Call Claude via claude -p (subscription, no API cost).
 
     `system` goes in the system prompt through a temp file. Measured
@@ -175,7 +176,7 @@ def claude_local_call(prompt, system=None, timeout=300):
         if system:
             sysf.write(f"{CLAUDE_P_SYSTEM}\n\n{system}")
             sysf.flush()
-        cmd, env = claude_p_command(sysf.name if system else None)
+        cmd, env = claude_p_command(sysf.name if system else None, model=model)
         return _run_claude_p(cmd, env, prompt, len(system or "") + len(prompt), timeout)
 
 
