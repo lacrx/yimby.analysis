@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Refresh this year's and last year's executive summaries from the watchdog's
+# monthly digests. Cron runs it at 05:30 on the 2nd, after the nightly pipeline
+# and the 1st-of-month APR refresh. Only chunks whose digests changed are sent
+# to claude -p (see cache_is_fresh), so an unchanged month costs nothing.
+#
+#   scripts/monthly-summaries            # log goes to output/summaries-cron.log
+set -u
+cd "$(dirname "$0")/.." || exit 1
+# The watchdog venv has the deps (yaml, shapely); this repo has none of its own.
+PY="$HOME/repos/yimby.watchdog/.venv/bin/python"
+[ -x "$PY" ] || PY=python3
+LOG=output/summaries-cron.log
+year=$(date +%Y)
+rc=0
+# January also finishes the year just closed.
+for y in $( [ "$(date +%m)" = "01" ] && echo $((year - 1))) "$year"; do
+    echo "[$(date '+%F %T')] executive_summaries --year $y" >> "$LOG"
+    "$PY" analysis/executive_summaries.py --year "$y" >> "$LOG" 2>&1 || rc=$?
+done
+echo "[$(date '+%F %T')] done rc=$rc" >> "$LOG"
+exit "$rc"
