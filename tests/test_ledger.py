@@ -63,6 +63,16 @@ class LedgerLines(unittest.TestCase):
                         "404", "Joyce moved", "quote", "comment"):
             self.assertNotIn(dropped, text)
 
+    def test_unverified_fact_is_marked(self):
+        r = meeting("2026-03-02", votes=[{"item": "Approve 40-unit apartment project",
+                                          "result": "approved 5-0", "yes": ["Weiss"],
+                                          "_unverified": ["names"]}],
+                    housing_items=[{"item_id": "7", "type": "permit", "units": 294,
+                                    "description": "Apartments", "_unverified": ["units"]}])
+        text = es.format_ledger([r])
+        self.assertIn("approved 5-0 [unverified: names]", text)
+        self.assertIn("[unverified: units]", text)
+
     def test_contested_vote_names_both_sides(self):
         v = {"item": "Rezone corridor for housing", "result": "approved 3-2",
              "yes": ["Joyce", "Keim", "Robinson"], "no": ["Weiss", "Sanchez"]}
