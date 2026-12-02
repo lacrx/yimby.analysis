@@ -58,6 +58,40 @@ class MonthCache(unittest.TestCase):
         self.assertEqual(self.run_year([FEB]), ["2026-02"])
 
 
+class Propagation(unittest.TestCase):
+    """A changed chunk rewrites its year summary and the overall summary; nothing else."""
+
+    def setUp(self):
+        self.out = Path(tempfile.mkdtemp())
+        self.data = {2025: [dict(FEB, month="2025-02")], 2026: [FEB]}
+        self.year_calls, self.overall_calls = [], []
+        patches = [
+            mock.patch.object(es, "OUTPUT_DIR", self.out),
+            mock.patch.object(es, "load_monthly_by_year", lambda: {y: list(d) for y, d in self.data.items()}),
+            mock.patch.object(es, "summarize_month_chunk", lambda chunk, year: "m" * 200),
+            mock.patch.object(es, "combine_year_summary",
+                              lambda year, s: self.year_calls.append(year) or "y" * 300),
+            mock.patch.object(es, "create_overall_summary",
+                              lambda s: self.overall_calls.append(sorted(s)) or "o" * 600),
+            mock.patch.object(es, "load_scored_records", lambda: {}),
+            mock.patch.object(es, "load_etrakit_stats", lambda yr, city=None: {}),
+            mock.patch.object(es, "load_downtown_apr_stats", lambda city=None: {}),
+            mock.patch.object(sys, "argv", ["executive_summaries.py"]),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_only_the_changed_year_and_overall_regenerate(self):
+        es.main()
+        self.assertEqual((self.year_calls, len(self.overall_calls)), ([2025, 2026], 1))
+        es.main()  # nothing changed
+        self.assertEqual((self.year_calls, len(self.overall_calls)), ([2025, 2026], 1))
+        self.data[2026] = [FEB_FIXED]
+        es.main()
+        self.assertEqual((self.year_calls, len(self.overall_calls)), ([2025, 2026, 2026], 2))
+
+
 class VoteDates(unittest.TestCase):
     def test_recounted_vote_carries_its_cast_date(self):
         rec = {"date": "2026-02-05", "votes": [

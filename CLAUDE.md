@@ -11,7 +11,7 @@ This repo generates advocacy intelligence from structured municipal meeting data
 - `config.local.yaml` — local dev config with figures, keywords, lens (gitignored)
 - `config.yaml` — path to watchdog data directory
 - `analysis/executive_summaries.py` — yearly governance summaries. A month-cache chunk is reused only while its `.inputs` file matches the digests' `_source_hash`, so a fixed digest regenerates its chunk and year
-- `scripts/monthly-summaries` — the cron entry point: `30 5 2 * *` on workhorse, after the watchdog's nightly run and its 1st-of-month APR refresh. Refreshes this year (and last year in January); log in `output/summaries-cron.log`. The crontab line is not in any repo, so check `crontab -l` before assuming it runs
+- `scripts/monthly-summaries` — the cron entry point: `30 5 2 * *` on workhorse, after the watchdog's nightly run and its 1st-of-month APR refresh. Checks every year and the overall summary, but sends only changed chunks to `claude -p`; log in `output/summaries-cron.log`. The crontab line is not in any repo, so check `crontab -l` before assuming it runs
 - `analysis/leadership_profiles.py` — per-official profiles with grading
 - `analysis/council_member_summaries.py` — council-specific profiles
 - `analysis/score_records.py` — deterministic scoring of meeting records
