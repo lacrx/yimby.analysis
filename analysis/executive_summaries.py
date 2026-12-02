@@ -389,9 +389,12 @@ def _ledger_vote(v, meeting_date, dates_on_file):
 
 
 def _unverified(item):
-    """Marker for a fact the watchdog could not find in its source document."""
-    reasons = item.get("_unverified")
-    return f" [unverified: {', '.join(map(str, reasons))}]" if reasons else ""
+    """Marker for a fact the watchdog could not confirm: the text search
+    (`_unverified`) or the model reread that ties it to its item (`_reader`)."""
+    reasons = [str(r) for r in item.get("_unverified") or []]
+    if item.get("_reader"):
+        reasons.append(f"reread says {item['_reader']}")
+    return f" [unverified: {', '.join(reasons)}]" if reasons else ""
 
 
 def _ledger_housing(h, record_has_ids):
@@ -519,7 +522,7 @@ Facts only: no assessment, no advocacy framing, no recommendations. Skip anythin
 
 Only name people who appear by name in the ledger. Never invent or complete a name.
 
-A line marked [unverified: ...] holds a fact the source document did not confirm (a unit count, voter names or a vote tally). Keep it, and say "unverified" next to that fact.
+A line marked [unverified: ...] holds a fact the source document did not confirm (a unit count, voter names or a vote tally), or that a reread found belongs to another item. Keep it, and say "unverified" next to that fact.
 
 {DATES_RULE}
 
