@@ -379,18 +379,24 @@ def _ledger_vote(v, meeting_date, dates_on_file):
     if cast and cast != meeting_date:
         line += f" [cast {cast}]"
     if v.get("no"):
+        # Contested: name both sides. A unanimous vote's split says it all.
+        if v.get("yes"):
+            line += f" (yes: {', '.join(v['yes'])})"
         line += f" (no: {', '.join(v['no'])})"
     if v.get("abstain"):
         line += f" (abstain: {', '.join(v['abstain'])})"
     return line
 
 
-def _ledger_housing(h):
+def _ledger_housing(h, record_has_ids):
     outcome = str(h.get("outcome") or "").strip()
     # Background a packet reprints (housing-element programs, site tables) is
     # "discussed" and tied to no agenda item; one 2026 meeting had 208 of them.
+    # Some records (Planning Commission transcripts) carry no item ids at all;
+    # there a discussed item stays if it names units or a filing number.
     if outcome.lower() == "discussed" and not h.get("item_id"):
-        return None
+        if record_has_ids or not (h.get("units") or h.get("filing_numbers")):
+            return None
     line = f"HOUSING: [{h.get('type', '?')}] {_clip(h.get('description'), 400)}"
     if h.get("units"):
         line += f" ({h['units']} units)"
@@ -444,7 +450,9 @@ def format_ledger(records):
         d = r.get("date", "?")
         lines = []
         lines += [_ledger_vote(v, d, dates_on_file) for v in r.get("votes", [])]
-        lines += [_ledger_housing(h) for h in r.get("housing_items", [])]
+        housing = r.get("housing_items", [])
+        has_ids = any(h.get("item_id") for h in housing)
+        lines += [_ledger_housing(h, has_ids) for h in housing]
         lines += [_ledger_fiscal(f) for f in r.get("fiscal_items", [])]
         lines += [_ledger_legal(x) for x in r.get("legal_flags", [])]
         lines += [_ledger_position(p) for p in r.get("council_positions", [])]

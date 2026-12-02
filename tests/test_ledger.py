@@ -52,15 +52,31 @@ class LedgerLines(unittest.TestCase):
             legal_flags=["Pending litigation: Smith v. City", "Density bonus waiver under Gov. Code 65915",
                          "Requires Clean Water Act 404 permit"],
             council_positions=[{"member": "Joyce", "action": "moved", "on": "housing item"},
+                               {"member": "Robinson", "action": "spoke for", "on": "rezone for housing"},
                                {"member": "Weiss", "action": "voted no", "on": "housing item"}],
             key_quotes=["a long quote"], public_comments=["a comment"])
         text = es.format_ledger([rec])
-        for kept in ("547-unit", "Pacifica Townhomes", "810 Mission (206 units)", "Affordable housing loan ($2,000,000)",
+        for kept in ("547-unit", "Pacifica Townhomes", "Robinson spoke for", "810 Mission (206 units)", "Affordable housing loan ($2,000,000)",
                      "65915", "Weiss voted no"):
             self.assertIn(kept, text)
         for dropped in ("Arbor Day", "Program 11", "Warrant", "webinar", "Uniform", "Smith v.",
                         "404", "Joyce moved", "quote", "comment"):
             self.assertNotIn(dropped, text)
+
+    def test_contested_vote_names_both_sides(self):
+        v = {"item": "Rezone corridor for housing", "result": "approved 3-2",
+             "yes": ["Joyce", "Keim", "Robinson"], "no": ["Weiss", "Sanchez"]}
+        text = es.format_ledger([meeting("2026-03-04", votes=[v])])
+        self.assertIn("(yes: Joyce, Keim, Robinson) (no: Weiss, Sanchez)", text)
+
+    def test_discussed_project_kept_when_record_has_no_item_ids(self):
+        pc = meeting("2025-06-23", body="Planning Commission", housing_items=[
+            {"type": "density", "description": "D23-00009 six-story mixed use", "units": 77,
+             "outcome": "discussed"},
+            {"type": "zoning", "description": "general background", "outcome": "discussed"}])
+        text = es.format_ledger([pc])
+        self.assertIn("D23-00009", text)
+        self.assertNotIn("general background", text)
 
     def test_recounted_vote_kept_only_when_its_meeting_is_missing(self):
         old = {"item": "86 du/acre density cap", "result": "approved 3-2", "meeting_date": "2023-11-01"}
