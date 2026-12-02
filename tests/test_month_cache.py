@@ -58,5 +58,17 @@ class MonthCache(unittest.TestCase):
         self.assertEqual(self.run_year([FEB]), ["2026-02"])
 
 
+class VoteDates(unittest.TestCase):
+    def test_recounted_vote_carries_its_cast_date(self):
+        rec = {"date": "2026-02-05", "votes": [
+            {"item": "Resolution 23-R0718-1: 86 du/acre density cap", "result": "approved 3-2",
+             "meeting_date": "2023-11-01"},
+            {"item": "Item 31: downtown density target", "result": "approved 5-0",
+             "meeting_date": "2026-02-05"}]}
+        text = es.format_records_for_prompt([rec])
+        self.assertIn("approved 3-2 [cast 2023-11-01]", text)
+        self.assertNotIn("[cast 2026-02-05]", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -224,6 +224,9 @@ def format_records_for_prompt(records, scored_data=None):
             if not _filter_vote(v):
                 continue
             vote_line = f"VOTE: {v['item']} → {v['result']}"
+            cast = v.get("meeting_date")
+            if cast and cast != r.get("date"):
+                vote_line += f" [cast {cast}]"
             if v.get("no"):
                 vote_line += f" (dissent: {', '.join(v['no'])})"
             lines.append(vote_line)
@@ -361,10 +364,20 @@ Keep it to 400-600 words.
 
 CRITICAL: Only name individuals who appear BY NAME in the source data below. NEVER invent, guess, or fill in names. Hallucinating names is worse than leaving a gap.
 
+{DATES_RULE}
+
 Meeting data:
 {text}"""
 
     return call_claude(prompt, max_tokens=2000, system="" if skip_system else None)
+
+
+DATES_RULE = (
+    "DATES: Report only actions taken in this period. Each record is headed by its "
+    "meeting date; a VOTE marked [cast YYYY-MM-DD] was taken at that earlier meeting "
+    "and is history. Staff reports and packets often recount earlier votes: never "
+    "present a recounted vote as a new one."
+)
 
 
 def chunk_inputs_key(chunk):
@@ -459,6 +472,8 @@ Be specific — name projects, vote counts, dollar amounts, who dissented. Skip 
 Keep it to 400-600 words.
 
 CRITICAL: Only name individuals who appear BY NAME in the source data below. NEVER invent, guess, or fill in names. Hallucinating names is worse than leaving a gap.
+
+{DATES_RULE}
 
 Meeting data:
 {text}"""
@@ -584,6 +599,8 @@ Do NOT assign letter grades or numerical scores to the city or to individual cou
 Be specific. Name projects, dollar amounts, vote outcomes, individual votes on contested items.
 
 CRITICAL: Only name individuals who appear BY NAME in the body summaries below. NEVER invent, guess, or fill in names. If individual votes are not documented, say so. Hallucinating names is worse than leaving a gap.
+
+DATES: Report only actions taken in {year}, placed in the month the summaries give for them. An action the summaries describe as earlier history is context, never a {year} vote.
 
 Target length: 1200-1800 words.
 
