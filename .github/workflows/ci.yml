@@ -23,4 +23,6 @@ jobs:
     with:
       # shapely and sentry-sdk are optional at runtime; without them 5 tests skip.
       install: pyyaml boto3 shapely sentry-sdk anthropic
-      test: python -m unittest discover -s tests -v
+      # config.py falls back to AWS SSM when config.local.yaml is absent, and a runner has no
+      # credentials. The committed example is the offline config the tests need.
+      test: cp config.local.yaml.example config.local.yaml && python -m unittest discover -s tests -v
