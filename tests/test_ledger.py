@@ -68,10 +68,11 @@ class LedgerLines(unittest.TestCase):
                                           "result": "approved 5-0", "yes": ["Weiss"],
                                           "_unverified": ["names"]}],
                     housing_items=[{"item_id": "7", "type": "permit", "units": 294,
-                                    "description": "Apartments", "_unverified": ["units"]}])
+                                    "description": "Apartments", "_unverified": ["units"],
+                                    "_reader": "wrong item: 294 is the next project"}])
         text = es.format_ledger([r])
         self.assertIn("approved 5-0 [unverified: names]", text)
-        self.assertIn("[unverified: units]", text)
+        self.assertIn("[unverified: units, reread says wrong item: 294 is the next project]", text)
 
     def test_contested_vote_names_both_sides(self):
         v = {"item": "Rezone corridor for housing", "result": "approved 3-2",
