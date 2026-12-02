@@ -367,8 +367,35 @@ Meeting data:
     return call_claude(prompt, max_tokens=2000, system="" if skip_system else None)
 
 
-def summarize_year_monthly(year, digests):
-    """Summarize a year using cached per-chunk monthly summaries."""
+def chunk_inputs_key(chunk):
+    """The digest hashes a chunk summary was built from, one "month hash" per line."""
+    return "\n".join(f"{d.get('month', '?')} {d.get('_source_hash', '')}"
+                     for d in sorted(chunk, key=lambda d: d.get("month", ""))) + "\n"
+
+
+def _inputs_file(cache_file):
+    return cache_file.with_suffix(".inputs")
+
+
+def cache_is_fresh(cache_file, inputs):
+    """A cached chunk summary is reusable only if built from these exact digests.
+
+    A cache with no .inputs file predates this check and is treated as stale:
+    it was written from digests nobody can vouch for.
+    """
+    if not cache_file.exists() or cache_file.stat().st_size <= 100:
+        return False
+    recorded = _inputs_file(cache_file)
+    return recorded.exists() and recorded.read_text() == inputs
+
+
+def summarize_year_monthly(year, digests, regenerated=None):
+    """Summarize a year using cached per-chunk monthly summaries.
+
+    Appends the label of every chunk it had to regenerate to `regenerated`.
+    """
+    if regenerated is None:
+        regenerated = []
     _month_cache_dir().mkdir(parents=True, exist_ok=True)
     chunks = chunk_months(digests)
 
@@ -377,8 +404,9 @@ def summarize_year_monthly(year, digests):
         months = [d.get("month", "?") for d in chunk]
         label = months[0] if len(months) == 1 else f"{months[0]}_to_{months[-1]}"
         cache_file = _month_cache_dir() / f"{year}-{label}.md"
+        inputs = chunk_inputs_key(chunk)
 
-        if cache_file.exists() and cache_file.stat().st_size > 100:
+        if cache_is_fresh(cache_file, inputs):
             print(f"  Cached: {label}")
             chunk_summaries.append(cache_file.read_text())
             continue
@@ -389,6 +417,8 @@ def summarize_year_monthly(year, digests):
             print(f"  WARNING: claude -p returned None for {label}, skipping.")
             continue
         cache_file.write_text(result)
+        _inputs_file(cache_file).write_text(inputs)
+        regenerated.append(label)
         chunk_summaries.append(result)
 
     return chunk_summaries
@@ -671,6 +701,7 @@ def main():
         by_year_raw = load_summaries_by_year()
 
     year_summaries = {}
+    updated_years = []  # monthly path: years whose summary was rewritten this run
 
     years_to_process = sorted(by_year_raw.keys())
 
@@ -690,21 +721,20 @@ def main():
             digests = by_year_raw[year]
             label = f"{year}" if year != 2021 else "2020-2021"
 
-            if not args.force and year_summary_done(year):
-                outfile = OUTPUT_DIR / f"executive-summary-{label}.md"
-                content = outfile.read_text()
-                header_end = content.find("\n\n")
-                year_summaries[year] = content[header_end+2:] if header_end > 0 else content
-                print(f"\n{'='*60}")
-                print(f"Skipping {label} (already done, {outfile.stat().st_size:,} bytes)")
-                print(f"{'='*60}")
-                continue
-
             print(f"\n{'='*60}")
             print(f"Processing {label} ({len(digests)} monthly digests)")
             print(f"{'='*60}")
 
-            chunk_summaries = summarize_year_monthly(year, digests)
+            regenerated = []
+            chunk_summaries = summarize_year_monthly(year, digests, regenerated)
+            if not args.force and not regenerated and year_summary_done(year):
+                outfile = OUTPUT_DIR / f"executive-summary-{label}.md"
+                content = outfile.read_text()
+                header_end = content.find("\n\n")
+                year_summaries[year] = content[header_end+2:] if header_end > 0 else content
+                print(f"  Skipping {label}: every chunk unchanged ({outfile.stat().st_size:,} bytes)")
+                continue
+            updated_years.append(year)
             if not chunk_summaries:
                 print(f"  WARNING: No chunk summaries produced for {label}.")
                 continue
@@ -772,7 +802,7 @@ def main():
     overall_file = OUTPUT_DIR / "executive-summary-full.md"
     if not args.force and overall_file.exists() and overall_file.stat().st_size > 500:
         all_years_done = all(year_summary_done(y) for y in years_to_process)
-        if all_years_done:
+        if all_years_done and not updated_years:
             print(f"\nOverall summary exists ({overall_file.stat().st_size:,} bytes), skipping.")
             print("Use --force to regenerate.")
             print("\nDone.")
