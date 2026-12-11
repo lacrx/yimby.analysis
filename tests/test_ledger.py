@@ -206,5 +206,19 @@ class LedgerModel(unittest.TestCase):
         self.assertNotIn("--model", claude_p_command()[0])
 
 
+class OverallStale(unittest.TestCase):
+    def test_a_newer_year_summary_makes_the_overall_stale(self):
+        import os
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(es, "OUTPUT_DIR", Path(d)):
+            year, overall = Path(d, "executive-summary-2026.md"), Path(d, "executive-summary-full.md")
+            year.write_text("y")
+            overall.write_text("o")
+            os.utime(year, (100, 100))
+            os.utime(overall, (200, 200))
+            self.assertFalse(es.overall_is_stale(overall))
+            os.utime(year, (300, 300))
+            self.assertTrue(es.overall_is_stale(overall))
+
+
 if __name__ == "__main__":
     unittest.main()

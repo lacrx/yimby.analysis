@@ -816,6 +816,15 @@ def year_summary_done(year):
     return outfile.exists() and outfile.stat().st_size > 200
 
 
+def overall_is_stale(overall_file):
+    """True when a year summary was written after the overall one. A year rewritten by
+    hand or by a --year run never reached the overall summary: on 2026-12-02 the 2026
+    summary was rebuilt at 11:56 from the new ledger, after the overall one at 07:02."""
+    built = overall_file.stat().st_mtime
+    return any(p.stat().st_mtime > built for p in OUTPUT_DIR.glob("executive-summary-*.md")
+               if p != overall_file)
+
+
 def main():
     global MODE, client, CITY_OVERRIDE, OUTPUT_DIR
 
@@ -972,7 +981,7 @@ def main():
     overall_file = OUTPUT_DIR / "executive-summary-full.md"
     if not args.force and overall_file.exists() and overall_file.stat().st_size > 500:
         all_years_done = all(year_summary_done(y) for y in years_to_process)
-        if all_years_done and not updated_years:
+        if all_years_done and not updated_years and not overall_is_stale(overall_file):
             print(f"\nOverall summary exists ({overall_file.stat().st_size:,} bytes), skipping.")
             print("Use --force to regenerate.")
             print("\nDone.")
