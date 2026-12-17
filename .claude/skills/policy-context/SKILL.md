@@ -17,7 +17,7 @@ Follow the KB repo's own discovery flow. Never clone. One `gh api` call per file
 ### Step 1: Discover available articles
 
 ```bash
-gh api repos/lacrx/policy-knowledge-docs/contents/QUICK-REF.md?ref=main -H "Accept: application/vnd.github.raw+json"
+gh api repos/lacrx/policy-knowledge-docs/contents/QUICK-REF.md -H "Accept: application/vnd.github.raw+json"
 ```
 
 QUICK-REF.md has a table: `| Topics | Article | Skills |`. Find rows matching the task's topic tags.
@@ -25,7 +25,7 @@ QUICK-REF.md has a table: `| Topics | Article | Skills |`. Find rows matching th
 ### Step 2: Fetch relevant articles
 
 ```bash
-gh api repos/lacrx/policy-knowledge-docs/contents/{article_path}?ref=main -H "Accept: application/vnd.github.raw+json"
+gh api repos/lacrx/policy-knowledge-docs/contents/{article_path} -H "Accept: application/vnd.github.raw+json"
 ```
 
 Fetch only articles relevant to the current task. Don't fetch everything — the full KB is 280KB+.
@@ -35,7 +35,7 @@ Fetch only articles relevant to the current task. Don't fetch everything — the
 If QUICK-REF lists a companion skill for the matched article, fetch it too:
 
 ```bash
-gh api repos/lacrx/policy-knowledge-docs/contents/{skill_path}?ref=main -H "Accept: application/vnd.github.raw+json"
+gh api repos/lacrx/policy-knowledge-docs/contents/{skill_path} -H "Accept: application/vnd.github.raw+json"
 ```
 
 ### If no match in QUICK-REF
@@ -43,10 +43,16 @@ gh api repos/lacrx/policy-knowledge-docs/contents/{skill_path}?ref=main -H "Acce
 Fetch `TOPIC-INDEX.md` and retry:
 
 ```bash
-gh api repos/lacrx/policy-knowledge-docs/contents/TOPIC-INDEX.md?ref=main -H "Accept: application/vnd.github.raw+json"
+gh api repos/lacrx/policy-knowledge-docs/contents/TOPIC-INDEX.md -H "Accept: application/vnd.github.raw+json"
 ```
 
 If still no match, note "not covered in KB" and continue.
+
+## Outside research: check UCLA Housing Voice
+
+When the KB lacks a study, search the UCLA Housing Voice podcast before general web search. Each episode is built on one housing study and links it. Episodes: https://lewis.ucla.edu/programs/housing/ucla-housing-voice-podcast/. Cite the study the episode discusses, not the episode.
+
+Example: Ep 55 is "Condos Don't Cause Gentrification." Its study is Boustan, Margo et al. (2022): https://doi.org/10.1016/j.jue.2022.103524. It uses city limits on condo conversion as a natural experiment.
 
 ## Topic guide — what to fetch when
 
