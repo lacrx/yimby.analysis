@@ -869,7 +869,9 @@ def main():
     print(f"Mode: {MODE} | Source: {source} | Force: {args.force} | Scored: {len(SCORED_DATA)} records | Etrakit: {sorted(etrakit_years)} | APR downtown: {apr_years}")
 
     if agency_filter:
-        CITY_OVERRIDE = agency_filter.title()
+        # Keep a name given in mixed case ("City of San Diego"); .title() would
+        # print "City Of San Diego" in every heading and prompt.
+        CITY_OVERRIDE = agency_filter if agency_filter != agency_filter.lower() else agency_filter.title()
         agency_slug = agency_filter.lower().replace(" ", "-")
         OUTPUT_DIR = REPO_ROOT / "output" / "executive-summaries" / agency_slug
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

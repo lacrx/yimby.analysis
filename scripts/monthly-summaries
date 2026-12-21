@@ -14,8 +14,18 @@ mkdir -p output
 PY="$HOME/repos/yimby.watchdog/.venv/bin/python"
 [ -x "$PY" ] || PY=python3
 LOG=output/summaries-cron.log
-echo "[$(date '+%F %T')] executive_summaries" >> "$LOG"
-"$PY" analysis/executive_summaries.py >> "$LOG" 2>&1
-rc=$?
-echo "[$(date '+%F %T')] done rc=$rc" >> "$LOG"
+rc=0
+# The primary city (config.local.yaml), then each extra agency by its full name in
+# the merged records: "San Diego" alone would also match the County.
+for agency in "" "City of San Diego"; do
+    echo "[$(date '+%F %T')] executive_summaries ${agency:-primary city}" >> "$LOG"
+    one=0
+    if [ -n "$agency" ]; then
+        "$PY" analysis/executive_summaries.py --agency "$agency" >> "$LOG" 2>&1 || one=$?
+    else
+        "$PY" analysis/executive_summaries.py >> "$LOG" 2>&1 || one=$?
+    fi
+    echo "[$(date '+%F %T')] done rc=$one" >> "$LOG"
+    [ "$one" -ne 0 ] && rc=$one
+done
 exit "$rc"
